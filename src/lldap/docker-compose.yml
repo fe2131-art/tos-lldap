@@ -1,0 +1,170 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # LLDAP lightweight LDAP
+    # user directory, packaged
+    # unmodified from the
+    # official lldap/lldap
+    # Docker Hub image,
+    # version-pinned to the
+    # v0.6.4-debian tag for
+    # amd64 and arm64
+    # (verified from the
+    # Docker Hub API), not
+    # latest. LLDAP is GPL-3.0
+    # licensed (see
+    # upstream-LICENSE.txt)
+    # and the LLDAP name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages).
+    # One container, built-in
+    # SQLite database, no
+    # external database.
+    image: lldap/lldap:v0.6.4-debian
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # /data holds the
+    # configuration file
+    # (lldap_config.toml,
+    # copied from the upstream
+    # template on first start),
+    # the SQLite user/group
+    # database and the
+    # generated secret files
+    # (.admin_password,
+    # .jwt_secret, .key_seed,
+    # see the entrypoint
+    # below). Mounting the TOS
+    # data folder keeps the
+    # directory across restarts
+    # and upgrades. An empty
+    # data folder is safe: the
+    # upstream entrypoint seeds
+    # the default config on
+    # first start (verified
+    # live). Privacy: user
+    # names, email addresses
+    # and password hashes live
+    # in this folder; back it
+    # up and keep it private
+    # (disclosed in the .lang
+    # in all 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # Web administration only
+    # (17170 inside the
+    # container) at
+    # <NAS>:18496. The LDAP
+    # port 3890 is NOT
+    # published: upstream
+    # advises against exposing
+    # LDAP, and plain LDAP is
+    # unencrypted, so only the
+    # web administration is
+    # reachable from the
+    # network. Traffic is plain
+    # unencrypted HTTP;
+    # trusted LAN only, never
+    # expose it to the internet
+    # (see the .lang, disclosed
+    # in all 26 languages).
+    ports:
+      - "18496:17170"
+    # Timezone and a loopback
+    # proxy bypass only. No
+    # credential is set here:
+    # the admin password, JWT
+    # secret and key seed are
+    # generated on first start
+    # by the entrypoint wrapper
+    # below, so no fixed
+    # default credential is
+    # packaged (upstream would
+    # otherwise default the
+    # admin password).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # Upstream defaults the
+    # admin password and ships
+    # fixed template secrets,
+    # so this entrypoint
+    # wrapper replaces them: on
+    # first start it generates
+    # a random admin password,
+    # JWT secret and key seed,
+    # saves them as
+    # .admin_password,
+    # .jwt_secret and
+    # .key_seed in the TOS data
+    # folder (mode 600) and
+    # exports them as
+    # LLDAP_LDAP_USER_PASS,
+    # LLDAP_JWT_SECRET and
+    # LLDAP_KEY_SEED; on later
+    # starts it reuses those
+    # files. Sign in to the web
+    # administration as user
+    # "admin" with the password
+    # in .admin_password, then
+    # change it. Keep all three
+    # files private and backed
+    # up: anyone who can read
+    # .admin_password is a
+    # directory admin. Then it
+    # execs the image's own
+    # entrypoint (via tini, as
+    # upstream ships it), which
+    # fixes data-folder
+    # ownership and drops with
+    # gosu to uid/gid 1000.
+    entrypoint: ["sh", "-c", "for f in .admin_password .jwt_secret .key_seed; do if [ ! -s /data/$f ]; then head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \\n' > /data/$f && chmod 600 /data/$f; fi; done; LLDAP_LDAP_USER_PASS=$(cat /data/.admin_password) LLDAP_JWT_SECRET=$(cat /data/.jwt_secret) LLDAP_KEY_SEED=$(cat /data/.key_seed) exec tini -- /docker-entrypoint.sh run --config-file /data/lldap_config.toml"]
+    # user: "0:0" is explicit
+    # because the upstream
+    # entrypoint must start as
+    # root to fix ownership of
+    # the TOS data folder; it
+    # then drops privileges
+    # with gosu and the LLDAP
+    # server runs as uid/gid
+    # 1000 (UID/GID in the
+    # image config). No
+    # privileged mode, host
+    # networking or device
+    # access is needed.
+    user: "0:0"
+    # Third-party connection
+    # disclosure: this package
+    # makes no third-party API
+    # calls and sends no
+    # analytics or telemetry.
+    # Password-reset email is
+    # sent only if the
+    # administrator configures
+    # an SMTP server in
+    # /data/lldap_config.toml;
+    # nothing is configured by
+    # default. This is
+    # disclosed in the .lang
+    # in all 26 languages.
+    # Healthcheck: the image
+    # ships curl; the probe
+    # HTTP-GETs / on the web
+    # port and requires a
+    # successful reply.
+    # start_period covers the
+    # first-start config seed
+    # and database creation.
+    healthcheck:
+      test: ["CMD", "curl", "--noproxy", "*", "-fsS", "-o", "/dev/null", "http://127.0.0.1:17170/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18496
+    protocol: http
