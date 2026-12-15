@@ -113,28 +113,27 @@ services:
     # files private and backed
     # up: anyone who can read
     # .admin_password is a
-    # directory admin. Then it
-    # execs the image's own
-    # entrypoint (via tini, as
-    # upstream ships it), which
-    # fixes data-folder
-    # ownership and drops with
-    # gosu to uid/gid 1000.
-    entrypoint: ["sh", "-c", "for f in .admin_password .jwt_secret .key_seed; do if [ ! -s /data/$f ]; then head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \\n' > /data/$f && chmod 600 /data/$f; fi; done; LLDAP_LDAP_USER_PASS=$(cat /data/.admin_password) LLDAP_JWT_SECRET=$(cat /data/.jwt_secret) LLDAP_KEY_SEED=$(cat /data/.key_seed) exec tini -- /docker-entrypoint.sh run --config-file /data/lldap_config.toml"]
-    # user: "0:0" is explicit
-    # because the upstream
-    # entrypoint must start as
-    # root to fix ownership of
-    # the TOS data folder; it
-    # then drops privileges
-    # with gosu and the LLDAP
-    # server runs as uid/gid
-    # 1000 (UID/GID in the
-    # image config). No
-    # privileged mode, host
-    # networking or device
-    # access is needed.
-    user: "0:0"
+    # directory admin. The
+    # wrapper then seeds the
+    # config from the upstream
+    # template if absent and
+    # execs /app/lldap directly
+    # (via tini, as upstream
+    # ships it), reproducing
+    # the upstream
+    # docker-entrypoint-rootless.sh:
+    # no chown, no gosu (both
+    # fail as uid 1000).
+    entrypoint: ["sh", "-c", "set -e; if [ ! -d /data ] || [ ! -w /data ]; then echo '[entrypoint] /data is missing or not writable by the container user; the TOS installer must chown the data folder to 1000:1000' >&2; exit 1; fi; for f in .admin_password .jwt_secret .key_seed; do if [ ! -s /data/$f ]; then head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \\n' > /data/$f && chmod 600 /data/$f; fi; done; for f in .admin_password .jwt_secret .key_seed; do if [ ! -r /data/$f ] || [ ! -s /data/$f ]; then echo '[entrypoint] /data/$f is missing, empty or not readable by the container user' >&2; exit 1; fi; done; if [ ! -f /data/lldap_config.toml ]; then echo '[entrypoint] Copying the default config to /data/lldap_config.toml'; cp /app/lldap_config.docker_template.toml /data/lldap_config.toml || { echo '[entrypoint] Fail to copy configuration, check permission on /data' >&2; exit 1; }; fi; if [ ! -r /data/lldap_config.toml ]; then echo '[entrypoint] Config file is not readable. Check the permissions' >&2; exit 1; fi; LLDAP_LDAP_USER_PASS=$(cat /data/.admin_password) LLDAP_JWT_SECRET=$(cat /data/.jwt_secret) LLDAP_KEY_SEED=$(cat /data/.key_seed) exec tini -- /app/lldap run --config-file /data/lldap_config.toml"]
+    # V1 remediation 2026-12-15 (campaign batch B4): runs as
+    # uid/gid 1000, the UID the LLDAP server itself already
+    # ran as after the upstream entrypoint's gosu drop. The
+    # TOS installer chowns the app data folder (/data) to this
+    # UID. The upstream entrypoint is bypassed (see the
+    # wrapper above): its chown and gosu steps fail as uid
+    # 1000, so the wrapper seeds the config and execs the
+    # server directly instead.
+    user: "1000:1000"
     # Third-party connection
     # disclosure: this package
     # makes no third-party API
@@ -142,9 +141,9 @@ services:
     # analytics or telemetry.
     # Password-reset email is
     # sent only if the
-    # administrator configures
-    # an SMTP server in
-    # /data/lldap_config.toml;
+    # administrator enables it
+    # (enable_password_reset)
+    # and configures SMTP;
     # nothing is configured by
     # default. This is
     # disclosed in the .lang
